@@ -45,6 +45,22 @@ fn main() -> Result<()> {
         moe_sources.push("src/moe/moe_align.cu");
     }
 
+    // Tensor cores (nvcuda::wmma) do not exist below compute capability 7.0, so
+    // the two WMMA MoE sources fail to COMPILE there -- nvcc rejects
+    // load_matrix_sync/store_matrix_sync as undefined identifiers rather than
+    // guarding them, which no -D define can fix. Mirrors the sm_80 bf16 gate
+    // below: kernels that the target cannot express leave the source list.
+    // Nothing references their symbols (verified across moe_gguf.cu,
+    // moe_align.cu, mmvq_gguf.cu and the mmq_gguf instances), so libmoe.a links
+    // without them. Dense models never reach these paths regardless.
+    if cudaforge::detect_compute_cap()
+        .map(|a| a.base())
+        .unwrap_or(80)
+        < 70
+    {
+        moe_sources.retain(|s| !s.contains("wmma"));
+    }
+
     let mut moe_builder = KernelBuilder::default()
         .source_files(moe_sources)
         .arg("--expt-relaxed-constexpr")
